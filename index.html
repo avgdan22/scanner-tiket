@@ -468,6 +468,10 @@
           <div class="stat-lbl">Tidak Valid</div>
         </div>
       </div>
+      <div style="padding:0 20px 14px;text-align:right;">
+        <button class="btn-secondary" style="font-size:11px;padding:5px 12px;"
+                onclick="resetStats()">🔄 Reset Stats</button>
+      </div>
     </div>
 
     <!-- Log aktivitas -->
@@ -501,7 +505,7 @@
 // Pastikan spreadsheet di-share: Anyone with the link -> Viewer
 const SHEET_ID   = "1_RkgYzokMgyb8AihMiXJLdR8dNw6bvTMzZY0rl50fKo";
 const SHEET_NAME = "test 1 (Jawaban)"; // sesuai nama sheet kamu
-const SCRIPT_URL = "GANTI_DENGAN_URL_WEB_APP_KAMU"; // ← paste URL deploy Apps Script di sini
+const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxKS8pk0XLQqu3R0bzfMqy4dexrJJp3BKhkxVNFMnuGJfm700t8mnHx3bUWAgcR_QMd/exec"; // ← paste URL deploy Apps Script di sini
 
 // Nomor kolom di spreadsheet (sama dengan CONFIG di Code.gs)
 const COL = { TICKET_ID: 6, NAMA: 2, EMAIL: 3 };
@@ -580,7 +584,9 @@ loadDatabase();
 let stream       = null;
 let scanning     = false;
 let facingMode   = "environment"; // belakang by default
-let stats        = { ok: 0, dup: 0, err: 0 };
+// Load stats dari localStorage agar tidak hilang saat refresh
+const _savedStats = localStorage.getItem("scanner_stats");
+let stats = _savedStats ? JSON.parse(_savedStats) : { ok: 0, dup: 0, err: 0 };
 let lastScanned  = "";
 let cooldown     = false;
 
@@ -596,6 +602,7 @@ function updateClock() {
 }
 setInterval(updateClock, 1000);
 updateClock();
+updateStats(); // tampilkan stats tersimpan saat halaman dibuka
 // Cek apakah dibuka via file:// (kamera tidak akan bekerja)
 if (location.protocol === "file:") {
   document.getElementById("https-warning").style.display = "block";
@@ -812,6 +819,7 @@ function updateStats() {
   document.getElementById("stat-ok").textContent  = stats.ok;
   document.getElementById("stat-dup").textContent = stats.dup;
   document.getElementById("stat-err").textContent = stats.err;
+  localStorage.setItem("scanner_stats", JSON.stringify(stats));
 }
 
 // ─── Log ──────────────────────────────────────────────────
@@ -825,6 +833,14 @@ function addLog(type, msg) {
     <span class="log-time">${time}</span>
     <span class="log-name">${msg}</span>`;
   ul.insertBefore(li, ul.firstChild);
+}
+
+function resetStats() {
+  if (!confirm("Reset semua stats ke 0?")) return;
+  stats = { ok: 0, dup: 0, err: 0 };
+  localStorage.removeItem("scanner_stats");
+  updateStats();
+  addLog("ok", "Stats direset.");
 }
 
 function clearLog() {
