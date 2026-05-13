@@ -501,6 +501,7 @@
 // Pastikan spreadsheet di-share: Anyone with the link -> Viewer
 const SHEET_ID   = "1_RkgYzokMgyb8AihMiXJLdR8dNw6bvTMzZY0rl50fKo";
 const SHEET_NAME = "test 1 (Jawaban)"; // sesuai nama sheet kamu
+const SCRIPT_URL = "GANTI_DENGAN_URL_WEB_APP_KAMU"; // ← paste URL deploy Apps Script di sini
 
 // Nomor kolom di spreadsheet (sama dengan CONFIG di Code.gs)
 const COL = { TICKET_ID: 6, NAMA: 2, EMAIL: 3 };
@@ -723,36 +724,76 @@ function checkManual() {
   document.getElementById("manual-input").value = "";
 }
 
-function checkTicket(ticketId, rawDisplay) {
+async function checkTicket(ticketId, rawDisplay) {
   hideAll();
 
   if (DB[ticketId] === undefined) {
-    // Tidak ditemukan
+    // Tidak ditemukan di DB lokal
     document.getElementById("res-raw").textContent = rawDisplay;
     show("res-invalid");
     addLog("err", `Tidak valid: ${rawDisplay}`);
     stats.err++;
     playBeep("error");
+    updateStats();
+    return;
+  }
 
-  } else if (DB[ticketId].checkedIn) {
-    // Duplikat
-    document.getElementById("res-dup-name").textContent = DB[ticketId].nama;
-    show("res-duplicate");
-    addLog("dup", `Duplikat: ${DB[ticketId].nama}`);
-    stats.dup++;
-    playBeep("warn");
+  // Kirim check-in ke Google Sheets via Web App
+  try {
+    addLog("ok", "Memverifikasi ke server...");
+    const res  = await fetch(SCRIPT_URL, {
+      method: "POST",
+      body:   JSON.stringify({ action: "checkin", ticketId }),
+    });
+    const data = await res.json();
 
-  } else {
-    // Valid ✅
-    const p = DB[ticketId];
-    p.checkedIn = true;
-    document.getElementById("res-name").textContent  = p.nama;
-    document.getElementById("res-id").textContent    = ticketId;
-    document.getElementById("res-email").textContent = p.email;
-    show("res-valid");
-    addLog("ok", `✓ ${p.nama} — ${ticketId}`);
-    stats.ok++;
-    playBeep("ok");
+    if (data.ok) {
+      // Valid ✅ — berhasil check-in
+      const p = DB[ticketId];
+      document.getElementById("res-name").textContent  = p.nama;
+      document.getElementById("res-id").textContent    = ticketId;
+      document.getElementById("res-email").textContent = p.email;
+      show("res-valid");
+      addLog("ok", `✓ ${p.nama} — ${ticketId}`);
+      stats.ok++;
+      playBeep("ok");
+
+    } else if (data.reason === "duplicate") {
+      // Duplikat — sudah digunakan (termasuk dari device lain)
+      document.getElementById("res-dup-name").textContent = DB[ticketId].nama;
+      show("res-duplicate");
+      addLog("dup", `Duplikat: ${DB[ticketId].nama}`);
+      stats.dup++;
+      playBeep("warn");
+
+    } else {
+      // Error lainnya
+      document.getElementById("res-raw").textContent = rawDisplay + ` (${data.reason})`;
+      show("res-invalid");
+      addLog("err", `Server error: ${data.reason}`);
+      stats.err++;
+      playBeep("error");
+    }
+
+  } catch (err) {
+    // Fallback offline: pakai status lokal jika server tidak terjangkau
+    addLog("err", "⚠️ Gagal konek server, pakai data lokal: " + err.message);
+    if (DB[ticketId].checkedIn) {
+      document.getElementById("res-dup-name").textContent = DB[ticketId].nama;
+      show("res-duplicate");
+      stats.dup++;
+      playBeep("warn");
+    } else {
+      const p = DB[ticketId];
+      p.checkedIn = true;
+      document.getElementById("res-name").textContent  = p.nama;
+      document.getElementById("res-id").textContent    = ticketId;
+      document.getElementById("res-email").textContent = p.email;
+      show("res-valid");
+      addLog("ok", `✓ ${p.nama} — ${ticketId} (offline)`);
+      stats.ok++;
+      playBeep("ok");
+    }
   }
 
   updateStats();
