@@ -343,6 +343,7 @@
   <h1>Scanner Tiket Panitia</h1>
   <span id="clock">--:--:--</span>
   <span id="db-status" style="margin-left:12px;font-family:var(--mono);font-size:11px;color:var(--yellow);">Memuat DB...</span>
+  <button onclick="testKoneksiDB()" style="margin-left:10px;font-family:var(--mono);font-size:11px;padding:5px 12px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--muted);cursor:pointer;">🔄 Test DB</button>
 </header>
 
 <main>
@@ -502,31 +503,67 @@ let dbLoaded = false;
 
 async function loadDatabase() {
   addLog("ok", "Memuat database peserta...");
+  document.getElementById("db-status").textContent = "Memuat...";
+  document.getElementById("db-status").style.color = "var(--yellow)";
   try {
     const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(SHEET_NAME)}`;
     const res  = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} — pastikan spreadsheet di-share "Anyone with link"`);
     const text = await res.text();
-    const json = JSON.parse(text.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\)/)[1]);
+
+    console.log("[DB] Raw response (200 char):", text.substring(0, 200));
+
+    const match = text.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\)/);
+    if (!match) throw new Error("Format respons tidak dikenali. Pastikan nama sheet sudah benar: \"" + SHEET_NAME + "\"");
+
+    const json = JSON.parse(match[1]);
     const rows = json.table.rows;
 
-    rows.forEach(row => {
+    if (!rows || rows.length === 0) {
+      addLog("err", "⚠️ Sheet ditemukan tapi tidak ada data.");
+      document.getElementById("db-status").textContent = "0 peserta (kosong)";
+      document.getElementById("db-status").style.color = "var(--yellow)";
+      return;
+    }
+
+    DB = {};
+    rows.forEach((row, i) => {
       const ticketId = row.c[COL.TICKET_ID - 1]?.v;
       const nama     = row.c[COL.NAMA - 1]?.v;
       const email    = row.c[COL.EMAIL - 1]?.v;
       if (ticketId) {
-        DB[ticketId.toString().trim().toUpperCase()] = { nama: nama || "-", email: email || "-", checkedIn: false };
+        const key = ticketId.toString().trim().toUpperCase();
+        DB[key] = { nama: nama || "-", email: email || "-", checkedIn: false };
+        if (i < 3) console.log(`[DB] Sample baris ${i+1}: key="${key}", nama="${nama}"`);
       }
     });
 
     dbLoaded = true;
-    addLog("ok", `✅ Database dimuat: ${Object.keys(DB).length} peserta`);
-    document.getElementById("db-status").textContent = `${Object.keys(DB).length} peserta`;
+    const count = Object.keys(DB).length;
+    addLog("ok", `✅ Database dimuat: ${count} peserta`);
+    document.getElementById("db-status").textContent = `${count} peserta`;
     document.getElementById("db-status").style.color = "var(--green)";
+
+    const firstKey = Object.keys(DB)[0];
+    if (firstKey) console.log(`[DB] Contoh Ticket ID pertama: "${firstKey}"`);
+
   } catch (err) {
     addLog("err", "❌ Gagal muat database: " + err.message);
-    document.getElementById("db-status").textContent = "Gagal dimuat";
+    document.getElementById("db-status").textContent = "❌ Gagal dimuat";
     document.getElementById("db-status").style.color = "var(--accent)";
-    console.error(err);
+    console.error("[DB] Error detail:", err);
+  }
+}
+
+async function testKoneksiDB() {
+  DB = {};
+  dbLoaded = false;
+  await loadDatabase();
+  if (dbLoaded) {
+    const keys = Object.keys(DB);
+    alert(`✅ Koneksi berhasil!\n\n${keys.length} peserta dimuat.\nContoh Ticket ID:\n${keys.slice(0,5).join("\n")}`);
+  } else {
+    alert("❌ Koneksi gagal. Buka DevTools (F12) → Console untuk detail error.\n\nCek:\n1. Spreadsheet sudah di-share \"Anyone with link\"?\n2. Nama sheet sudah benar?");
   }
 }
 loadDatabase();
@@ -623,7 +660,9 @@ function handleScan(raw) {
     if (parsed.id) ticketId = parsed.id.trim().toUpperCase();
   } catch (_) {}
 
-  console.log("QR terbaca:", ticketId); // debug — lihat di DevTools Console
+  console.log("[QR] Raw dari kamera:", JSON.stringify(raw));
+  console.log("[QR] Ticket ID setelah parse:", JSON.stringify(ticketId));
+  console.log("[QR] DB keys saat ini:", Object.keys(DB).slice(0,5));
   checkTicket(ticketId, ticketId);
 }
 
