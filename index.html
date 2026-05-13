@@ -338,6 +338,13 @@
 </head>
 <body>
 
+<!-- Warning: file:// protocol -->
+<div id="https-warning" style="display:none;width:100%;background:#7c2d12;color:#fef3c7;
+  font-size:13px;padding:10px 20px;text-align:center;font-weight:600;">
+  ⚠️ Dibuka dari file lokal — kamera mungkin diblokir browser. 
+  Upload ke hosting atau gunakan ekstensi "Web Server for Chrome" / Live Server di VS Code.
+</div>
+
 <header>
   <div class="logo-dot"></div>
   <h1>Scanner Tiket Panitia</h1>
@@ -588,6 +595,11 @@ function updateClock() {
 }
 setInterval(updateClock, 1000);
 updateClock();
+// Cek apakah dibuka via file:// (kamera tidak akan bekerja)
+if (location.protocol === "file:") {
+  document.getElementById("https-warning").style.display = "block";
+  addLog("err", "⚠️ Dibuka dari file:// — upload ke web hosting agar kamera bisa akses");
+}
 document.getElementById("log-init-time").textContent = new Date().toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit"});
 
 // ─── Kamera ───────────────────────────────────────────────
@@ -599,20 +611,41 @@ async function toggleCamera() {
   }
 }
 
+// Deteksi apakah browser support BarcodeDetector (native, lebih cepat di Android)
+const hasBarcodeDetector = "BarcodeDetector" in window;
+let barcodeDetector = null;
+if (hasBarcodeDetector) {
+  barcodeDetector = new BarcodeDetector({ formats: ["qr_code"] });
+  console.log("[SCAN] Menggunakan BarcodeDetector API (native)");
+} else {
+  console.log("[SCAN] Menggunakan jsQR (fallback)");
+}
+
 async function startCamera() {
   try {
     stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 } }
+      video: {
+        facingMode,
+        width:  { ideal: 1280 },
+        height: { ideal: 720 }
+      }
     });
     video.srcObject = stream;
+    await video.play();
     scanning = true;
     document.getElementById("btn-cam").textContent = "⏹ Stop Kamera";
     document.getElementById("cam-status").textContent = "LIVE";
     document.getElementById("cam-status").style.background = "rgba(16,185,129,.15)";
     document.getElementById("cam-status").style.color = "var(--green)";
-    requestAnimationFrame(scanFrame);
+
+    // Gunakan BarcodeDetector kalau tersedia, jsQR sebagai fallback
+    if (hasBarcodeDetector) {
+      scanLoopNative();
+    } else {
+      requestAnimationFrame(scanFrameJsQR);
+    }
   } catch (err) {
-    alert("Kamera tidak dapat diakses: " + err.message);
+    alert("Kamera tidak dapat diakses: " + err.message + "\n\nPastikan halaman dibuka via HTTPS atau localhost.");
   }
 }
 
@@ -630,19 +663,36 @@ async function switchCamera() {
   if (scanning) { stopCamera(); await startCamera(); }
 }
 
-function scanFrame() {
+// ── Scan loop: BarcodeDetector (Android Chrome native, jauh lebih akurat) ──
+async function scanLoopNative() {
+  if (!scanning) return;
+  try {
+    if (video.readyState >= 2) {
+      const codes = await barcodeDetector.detect(video);
+      if (codes.length > 0 && !cooldown) {
+        handleScan(codes[0].rawValue);
+      }
+    }
+  } catch (e) {
+    console.warn("[SCAN] BarcodeDetector error:", e);
+  }
+  setTimeout(scanLoopNative, 300); // cek tiap 300ms, hemat baterai
+}
+
+// ── Scan loop: jsQR fallback (untuk browser yang tidak support BarcodeDetector) ──
+function scanFrameJsQR() {
   if (!scanning) return;
   if (video.readyState === video.HAVE_ENOUGH_DATA) {
     canvas.height = video.videoHeight;
     canvas.width  = video.videoWidth;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const img  = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+    const code = jsQR(img.data, img.width, img.height, { inversionAttempts: "attemptBoth" });
     if (code && !cooldown) {
       handleScan(code.data);
     }
   }
-  requestAnimationFrame(scanFrame);
+  requestAnimationFrame(scanFrameJsQR);
 }
 
 // ─── Proses scan ──────────────────────────────────────────
