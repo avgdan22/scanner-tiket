@@ -342,6 +342,7 @@
   <div class="logo-dot"></div>
   <h1>Scanner Tiket Panitia</h1>
   <span id="clock">--:--:--</span>
+  <span id="db-status" style="margin-left:12px;font-family:var(--mono);font-size:11px;color:var(--yellow);">Memuat DB...</span>
 </header>
 
 <main>
@@ -486,13 +487,49 @@
 // ─── DATABASE LOKAL (isi dari spreadsheet Anda) ───────────
 // Format: { "TICKET_ID": { nama, email, checkedIn: false } }
 // Anda bisa copy-paste dari Google Sheets, atau load dari JSON eksternal.
-let DB = {
-  // Contoh data — ganti dengan data asli dari spreadsheet
-  "EVT-20250621-0001": { nama: "Budi Santoso",     email: "budi@example.com",   checkedIn: false },
-  "EVT-20250621-0002": { nama: "Siti Rahayu",      email: "siti@example.com",   checkedIn: false },
-  "EVT-20250621-0003": { nama: "Ahmad Fauzi",       email: "ahmad@example.com",  checkedIn: false },
-  "EVT-20250621-0004": { nama: "Dewi Permatasari",  email: "dewi@example.com",   checkedIn: false },
-};
+// Ganti SHEET_ID di bawah dengan ID Google Sheets kamu
+// Cara ambil SHEET_ID: buka Google Sheets, lihat URL:
+//   https://docs.google.com/spreadsheets/d/SHEET_ID_ADA_DI_SINI/edit
+// Pastikan spreadsheet di-share: Anyone with the link -> Viewer
+const SHEET_ID   = "1_RkgYzokMgyb8AihMiXJLdR8dNw6bvTMzZY0rl50fKo";
+const SHEET_NAME = "Form Responses 1"; // sesuai nama sheet kamu
+
+// Nomor kolom di spreadsheet (sama dengan CONFIG di Code.gs)
+const COL = { TICKET_ID: 6, NAMA: 2, EMAIL: 3 };
+
+let DB = {};
+let dbLoaded = false;
+
+async function loadDatabase() {
+  addLog("ok", "Memuat database peserta...");
+  try {
+    const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=${encodeURIComponent(SHEET_NAME)}`;
+    const res  = await fetch(url);
+    const text = await res.text();
+    const json = JSON.parse(text.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\)/)[1]);
+    const rows = json.table.rows;
+
+    rows.forEach(row => {
+      const ticketId = row.c[COL.TICKET_ID - 1]?.v;
+      const nama     = row.c[COL.NAMA - 1]?.v;
+      const email    = row.c[COL.EMAIL - 1]?.v;
+      if (ticketId) {
+        DB[ticketId.toString().trim().toUpperCase()] = { nama: nama || "-", email: email || "-", checkedIn: false };
+      }
+    });
+
+    dbLoaded = true;
+    addLog("ok", `✅ Database dimuat: ${Object.keys(DB).length} peserta`);
+    document.getElementById("db-status").textContent = `${Object.keys(DB).length} peserta`;
+    document.getElementById("db-status").style.color = "var(--green)";
+  } catch (err) {
+    addLog("err", "❌ Gagal muat database: " + err.message);
+    document.getElementById("db-status").textContent = "Gagal dimuat";
+    document.getElementById("db-status").style.color = "var(--accent)";
+    console.error(err);
+  }
+}
+loadDatabase();
 
 // ─── State ────────────────────────────────────────────────
 let stream       = null;
@@ -578,15 +615,16 @@ function handleScan(raw) {
   cooldown    = true;
   setTimeout(() => { cooldown = false; lastScanned = ""; }, 3000);
 
-  let ticketId = raw;
+  let ticketId = raw.trim().toUpperCase();
 
   // Coba parse JSON dari QR payload
   try {
     const parsed = JSON.parse(raw);
-    if (parsed.id) ticketId = parsed.id;
+    if (parsed.id) ticketId = parsed.id.trim().toUpperCase();
   } catch (_) {}
 
-  checkTicket(ticketId, raw);
+  console.log("QR terbaca:", ticketId); // debug — lihat di DevTools Console
+  checkTicket(ticketId, ticketId);
 }
 
 function checkManual() {
